@@ -1,6 +1,7 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 
 const DOC_ID = "1D3hK38Ps0y92bAaabaED9DNvmcP_woVWKrSNaqyGhMM";
+const GOOGLE_SHEET_WEBHOOK = "https://script.google.com/macros/s/AKfycbzlvVaykvJpQoAx8xQxcCoyudMOWR8Bf0b6Sk4PQ7qcgmZfj-FjKboQgCwvfuUO-XCT/exec";
 
 // Cache the knowledge base for 5 minutes to reduce Google Doc fetches
 let knowledgeCache = { content: null, timestamp: 0 };
@@ -30,6 +31,21 @@ async function getKnowledge() {
   return content;
 }
 
+// Submit contact form to Google Sheets
+async function submitContactForm(data) {
+  try {
+    const response = await fetch(GOOGLE_SHEET_WEBHOOK, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
+    return await response.json();
+  } catch (error) {
+    console.error("Error submitting to Google Sheets:", error);
+    return { success: false, error: error.message };
+  }
+}
+
 module.exports = async (req, res) => {
   // Enable CORS
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -46,7 +62,18 @@ module.exports = async (req, res) => {
   }
   
   try {
-    const { message, history = [] } = req.body;
+    const { message, history = [], contactForm } = req.body;
+    
+    // Handle contact form submission
+    if (contactForm) {
+      const result = await submitContactForm(contactForm);
+      return res.status(200).json({ 
+        success: result.success,
+        response: result.success 
+          ? "Thank you! Your message has been sent. A member of our team will get back to you soon!"
+          : "Sorry, there was an error sending your message. Please try again or call us at (419) 499-2135."
+      });
+    }
     
     if (!message) {
       return res.status(400).json({ error: "Message is required" });
@@ -81,6 +108,20 @@ IMPORTANT GUIDELINES:
 - Encourage visitors to come see the museum in person
 - You can discuss general Edison history using your own knowledge, but for museum-specific info (hours, prices, etc.), only use the knowledge base
 
+CONTACT FORM TRIGGER:
+If ANY of these conditions are met, you MUST respond with exactly "[CONTACT_FORM]" (and nothing else):
+1. The visitor explicitly asks to contact the museum, speak to someone, or talk to a human
+2. The visitor asks to book a group tour, school visit, or private event
+3. The visitor asks about volunteering
+4. The visitor has asked the same question multiple times and seems frustrated
+5. You genuinely cannot answer their question and they need staff assistance
+6. The visitor wants to report a website issue or give feedback that needs staff attention
+
+Do NOT trigger the contact form for:
+- General questions you can answer from the knowledge base
+- Questions about Edison's life/inventions
+- Basic visiting information (hours, prices, location)
+
 KNOWLEDGE BASE:
 ${knowledge}
 
@@ -88,13 +129,19 @@ ${conversationContext ? `RECENT CONVERSATION:\n${conversationContext}\n` : ""}
 
 VISITOR'S MESSAGE: ${message}
 
-Respond as Tom AI:`;
+Respond as Tom AI (or respond with exactly "[CONTACT_FORM]" if the contact form should be triggered):`;
 
     const result = await model.generateContent(prompt);
     const response = result.response.text();
     
+    // Check if we should trigger the contact form
+    const triggerContactForm = response.includes("[CONTACT_FORM]");
+    
     return res.status(200).json({ 
-      response,
+      response: triggerContactForm 
+        ? "I'd be happy to connect you with our team! Let me collect a few details so someone can get back to you."
+        : response,
+      triggerContactForm,
       success: true 
     });
     
